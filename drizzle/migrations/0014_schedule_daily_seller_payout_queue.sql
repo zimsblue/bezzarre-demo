@@ -1,0 +1,1 @@
+SELECT cron.schedule('queue-matured-seller-payouts', '0 2 * * *', 'SELECT public.queue_matured_seller_payouts()');

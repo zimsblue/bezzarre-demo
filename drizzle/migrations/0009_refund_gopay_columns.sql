@@ -1,0 +1,1 @@
+ALTER TABLE public.refunds ADD COLUMN payout_holder_name text, ADD COLUMN payout_account_encrypted text, ADD COLUMN payout_account_last4 text;

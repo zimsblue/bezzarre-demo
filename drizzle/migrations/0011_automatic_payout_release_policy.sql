@@ -1,0 +1,1 @@
+UPDATE public.seller_payout_policy SET release_days = 0, minimum_amount = 1000 WHERE id = true;

@@ -1,0 +1,1 @@
+UPDATE public.seller_payout_policy SET cooldown_hours = 0, updated_at = now() WHERE id = true;

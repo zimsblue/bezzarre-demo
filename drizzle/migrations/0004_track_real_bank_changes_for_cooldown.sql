@@ -1,0 +1,27 @@
+ALTER TABLE public.seller_payout_profiles ADD COLUMN account_changed_at timestamptz NOT NULL DEFAULT now();
+UPDATE public.seller_payout_profiles SET account_changed_at=updated_at;
+CREATE OR REPLACE FUNCTION public.touch_seller_payout_profile() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN NEW.updated_at:=now(); IF NEW.bank_code IS DISTINCT FROM OLD.bank_code OR NEW.account_holder_name IS DISTINCT FROM OLD.account_holder_name OR NEW.account_number_encrypted IS DISTINCT FROM OLD.account_number_encrypted THEN NEW.account_changed_at:=now(); END IF; RETURN NEW; END $$;
+CREATE OR REPLACE FUNCTION public.audit_seller_payout_profile() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN IF TG_OP='INSERT' OR NEW.bank_code IS DISTINCT FROM OLD.bank_code OR NEW.account_holder_name IS DISTINCT FROM OLD.account_holder_name OR NEW.account_number_encrypted IS DISTINCT FROM OLD.account_number_encrypted THEN INSERT INTO public.seller_payout_profile_audit(seller_id,actor_id,action,old_bank_code,new_bank_code,old_last4,new_last4) VALUES (NEW.seller_id,COALESCE(auth.uid(),NEW.seller_id),CASE WHEN TG_OP='INSERT' THEN 'created' ELSE 'updated' END,CASE WHEN TG_OP='UPDATE' THEN OLD.bank_code ELSE NULL END,NEW.bank_code,CASE WHEN TG_OP='UPDATE' THEN OLD.account_last4 ELSE NULL END,NEW.account_last4); END IF; RETURN NEW; END $$;
+CREATE OR REPLACE FUNCTION public.request_seller_withdrawal(_seller uuid,_amount bigint,_key uuid) RETURNS public.withdrawal_requests LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ DECLARE b public.seller_balances; p public.seller_payout_profiles; w public.withdrawal_requests; policy public.seller_payout_policy; fee bigint; daily bigint; BEGIN
+ IF _seller IS NULL OR _amount IS NULL OR _key IS NULL OR _amount<=0 THEN RAISE EXCEPTION 'Invalid withdrawal request'; END IF;
+ SELECT * INTO b FROM public.seller_balances WHERE seller_id=_seller FOR UPDATE;
+ SELECT * INTO w FROM public.withdrawal_requests WHERE seller_id=_seller AND idempotency_key=_key;
+ IF FOUND THEN IF w.amount<>_amount THEN RAISE EXCEPTION 'Idempotency key used with another amount'; END IF; RETURN w; END IF;
+ SELECT * INTO policy FROM public.seller_payout_policy WHERE id=true;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Payout policy is not configured'; END IF;
+ fee:=CASE WHEN _amount<10000 THEN 500 WHEN _amount<=100000 THEN 1000 ELSE 1500 END;
+ IF _amount<policy.minimum_amount OR _amount<=fee THEN RAISE EXCEPTION 'Amount below minimum or fee'; END IF;
+ IF _amount>policy.maximum_amount THEN RAISE EXCEPTION 'Amount exceeds per-request limit'; END IF;
+ SELECT COALESCE(sum(amount),0) INTO daily FROM public.withdrawal_requests WHERE seller_id=_seller AND created_at>=date_trunc('day',now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta' AND created_at<(date_trunc('day',now() AT TIME ZONE 'Asia/Jakarta')+interval '1 day') AT TIME ZONE 'Asia/Jakarta' AND status NOT IN ('rejected','failed');
+ IF daily+_amount>policy.daily_limit THEN RAISE EXCEPTION 'Daily withdrawal limit exceeded'; END IF;
+ IF b.seller_id IS NULL OR b.available_balance<_amount THEN RAISE EXCEPTION 'Insufficient available seller earnings'; END IF;
+ SELECT * INTO p FROM public.seller_payout_profiles WHERE seller_id=_seller AND verification_status='verified' FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'A verified payout account is required'; END IF;
+ IF p.account_changed_at>now()-make_interval(hours=>policy.cooldown_hours) THEN RAISE EXCEPTION 'Bank account cooldown is active'; END IF;
+ INSERT INTO public.withdrawal_requests(seller_id,amount,fee,idempotency_key,bank_code,account_last4) VALUES (_seller,_amount,fee,_key,p.bank_code,p.account_last4) RETURNING * INTO w;
+ UPDATE public.seller_balances SET available_balance=available_balance-_amount,withdrawal_reserved=withdrawal_reserved+_amount,reserved_balance=reserved_balance+_amount,updated_at=now() WHERE seller_id=_seller;
+ INSERT INTO public.seller_earnings_ledger(seller_id,type,direction,amount,balance_before,balance_after,reserved_before,reserved_after,reference_id,metadata) VALUES (_seller,'RESERVATION','CREDIT',_amount,b.net_earnings,b.net_earnings,b.reserved_balance,b.reserved_balance+_amount,'WD-RES-'||w.id,jsonb_build_object('withdrawal_id',w.id,'from','available','to','withdrawal_reserved','fee',fee));
+ RETURN w;
+END $$;
+REVOKE ALL ON FUNCTION public.request_seller_withdrawal(uuid,bigint,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.request_seller_withdrawal(uuid,bigint,uuid) TO service_role;

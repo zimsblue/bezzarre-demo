@@ -1,0 +1,1 @@
+ALTER TABLE public.seller_payout_profiles DROP CONSTRAINT seller_payout_profiles_bank_code_check, ADD CONSTRAINT seller_payout_profiles_bank_code_check CHECK (bank_code = ANY (ARRAY['bca','bni','bri','mandiri','cimb','permata','danamon','btn','bsi','GOPAY']));

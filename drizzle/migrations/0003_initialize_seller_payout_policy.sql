@@ -1,0 +1,1 @@
+INSERT INTO public.seller_payout_policy(id) VALUES (true) ON CONFLICT (id) DO NOTHING;
