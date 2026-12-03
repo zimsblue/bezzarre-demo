@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { listProducts, addToCart } from "@/lib/marketplace.functions";
 import { AppShell } from "@/components/AppShell";
+import { BannerSlider } from "@/components/BannerSlider";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -67,6 +68,7 @@ function Storefront() {
 
   return (
     <AppShell wide>
+      <BannerSlider />
       <section className="mb-10 rounded-3xl border border-border bg-card px-7 py-10">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
           Sandbox marketplace
